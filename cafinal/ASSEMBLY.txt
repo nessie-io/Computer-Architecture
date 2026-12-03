@@ -1,0 +1,56 @@
+# ============================================================
+# Recursive Factorial with Stack & Memory-Mapped I/O (RV32I)
+# New Instructions Used: LUI, ANDI, BLT
+# Memory Map:
+#   0x00000000 : Data Memory RAM[0] (final result storage)
+#   0x000000FC : Initial Stack Pointer (sp)
+#   0x10000000 : MMIO Switches (Read via lw)
+#   0x10000004 : MMIO LEDs     (Write via sw)
+# ============================================================
+
+main_init:
+    lui  x5, 0x10000        # [0x00] NEW #1 (LUI): x5 = 0x10000000 (MMIO base)
+    addi x2, x0, 252        # [0x04] Initialize stack pointer sp = 252 (0xFC)
+
+main_loop:
+    lw   x10, 0(x5)         # [0x08] Read switches from MMIO 0x10000000
+    andi x10, x10, 7        # [0x0C] NEW #2 (ANDI): Mask switches to 0..7
+    jal  x1, factorial      # [0x10] Call factorial(x10), returns result in x10
+    sw   x10, 0(x0)         # [0x14] Store final result into Data Memory[0]
+    lw   x12, 0(x0)         # [0x18] Read result back from Data Memory[0]
+    sw   x12, 4(x5)         # [0x1C] Write result to MMIO LEDs (0x10000004)
+    jal  x0, main_loop      # [0x20] Loop continuously so switch changes update live
+
+# int factorial(int n)  [arg/return: x10]
+factorial:
+    addi x6, x0, 2          # [0x24] x6 = 2
+    blt  x10, x6, base_case # [0x28] NEW #3 (BLT): if n < 2, branch to base_case
+
+    # Push ra (x1) and n (x10) onto the stack
+    addi x2, x2, -8         # [0x2C] Allocate 8-byte stack frame
+    sw   x1, 4(x2)          # [0x30] Save return address (ra)
+    sw   x10, 0(x2)         # [0x34] Save current n
+
+    addi x10, x10, -1       # [0x38] Argument = n - 1
+    jal  x1, factorial      # [0x3C] Recursive call: x10 = factorial(n - 1)
+
+    # Pop n and ra from the stack
+    lw   x11, 0(x2)         # [0x40] Restore original n into x11
+    lw   x1, 4(x2)          # [0x44] Restore return address (ra)
+    addi x2, x2, 8          # [0x48] Deallocate 8-byte stack frame
+
+    # Multiply x10 = x10 * x11 via repeated addition
+    addi x7, x0, 0          # [0x4C] accumulator x7 = 0
+    addi x6, x0, 0          # [0x50] loop counter x6 = 0
+mul_loop:
+    blt  x6, x11, mul_body  # [0x54] NEW #3 (BLT): if counter < n, keep adding
+    add  x10, x7, x0        # [0x58] Move product to return register x10
+    jalr x0, 0(x1)          # [0x5C] Return to caller
+mul_body:
+    add  x7, x7, x10        # [0x60] accumulator += factorial(n - 1)
+    addi x6, x6, 1          # [0x64] counter++
+    jal  x0, mul_loop       # [0x68] Repeat multiply loop
+
+base_case:
+    addi x10, x0, 1         # [0x6C] Return 1 (for n = 0 or n = 1)
+    jalr x0, 0(x1)          # [0x70] Return to caller
